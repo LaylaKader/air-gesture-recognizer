@@ -8,6 +8,7 @@ AirTrace is a browser-based gesture game by **Layla Kader Suma**. Trace a bowtie
 
 1. Open the live game. The first target is a bowtie. Follow its guide in one continuous stroke and return to your starting point.
 2. **Touch or mouse:** drag to draw and lift to submit. **Camera:** tap **Enable camera**, grant access, and hold one hand in view. Pinch your index finger and thumb together to draw, then separate them to submit.
+   For a pinch-free camera option, tap **Point to draw**, trace with your index finger while keeping your palm visible, then tap **Finish stroke**. Brief tracking gaps pause the stroke. Resume near the last point within 1.4 seconds. Longer gaps or large jumps require a fresh stroke.
 3. For the bowtie, go from upper left to lower right, straight up, diagonally to lower left, then straight up to close. A successful trace unlocks the diamond, then the triangle. Either drawing direction works.
 4. Retry a missed shape as often as you like. **Restart** resets progress. **Stop camera** releases the webcam.
 
@@ -21,6 +22,10 @@ AirTrace is a browser-based gesture game by **Layla Kader Suma**. Trace a bowtie
 | JavaScript and Canvas 2D | Capture input, display the trail, and classify completed strokes. |
 | HTML, CSS, and SVG | Provide the responsive layout, controls, and shape guides. |
 | Vercel | Serves the static game over HTTPS. |
+
+## Stroke stabilization
+
+A time-aware fingertip filter suppresses small movements and responds faster to deliberate motion. A six-pixel path simplifier straightens the displayed trail while retaining corners. Recognition uses that same simplified path. Pinch mode uses separate start and release thresholds with a short hold to avoid triggering on a single frame.
 
 ## How recognition works
 
