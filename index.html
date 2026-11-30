@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Air Gesture Recognizer</title>
+<style>
+*{box-sizing:border-box}body{background:#101922;color:#eef4ee;font:1rem/1.55 system-ui;margin:0}main{max-width:840px;margin:auto;padding:4vh 5vw}h1{font-size:clamp(2rem,6vw,4rem);letter-spacing:-.045em;margin:0}p{max-width:62ch}section{position:relative;background:#20303d;border-radius:16px;overflow:hidden;aspect-ratio:4/3}video,canvas{position:absolute;width:100%;height:100%}video{transform:scaleX(-1);object-fit:fill}canvas{touch-action:none}button{font:inherit;font-weight:650;border:0;border-radius:9px;padding:.6em 1em;background:#a5efd8;color:#102e27}output{display:block;padding:.7em 0;color:#a5efd8}
+</style><main><h1>Air Gesture Recognizer</h1><p>Draw a bowtie in one stroke. Start at the upper left, cross to the lower right, go straight up, cross to the lower left, then return to the start.</p>
+<p>Drag on the pad, or enable your camera and pinch your thumb and index finger together to draw. Release to check your shape.</p>
+<button id="camera">Enable camera</button><output id="message" aria-live="polite">Ready to draw.</output>
+<section aria-label="Gesture drawing pad"><video muted playsinline></video><canvas width="640" height="480" aria-label="Draw a bowtie here"></canvas></section></main>
+<script>
+function isBowtie(points) {
+  if (points.length < 5) return false;
+  const xs = points.map(p => p[0]), ys = points.map(p => p[1]);
+  const left = Math.min(...xs), top = Math.min(...ys);
+  const w = Math.max(...xs) - left, h = Math.max(...ys) - top;
+  if (Math.min(w,h) < 24 || w/h < 0.55 || w/h > 3) return false;
+  const path = points.map(([x,y]) => [(x-left)/w,(y-top)/h]);
+  const distance = (a,b) => Math.hypot(a[0]-b[0],a[1]-b[1]);
+  if (distance(path[0],path.at(-1)) > 0.28) return false;
+  function sample(vertices) {
+    const lengths = [0];
+    for (let i=1;i<vertices.length;i++) lengths.push(lengths[i-1]+distance(vertices[i-1],vertices[i]));
+    const total = lengths.at(-1);
+    const samples = [];
+    let j=1;
+    for (let i=0;i<64;i++) {
+      const target = total*i/64;
+      while (j<vertices.length-1 && lengths[j]<=target) j++;
+      const t=(target-lengths[j-1])/(lengths[j]-lengths[j-1] || 1);
+      samples.push(vertices[j-1].map((v,k)=>v+t*(vertices[j][k]-v)));
+    }
+    return samples;
+  }
+  const actual = sample([...path,path[0]]);
+  const template = sample([[0,0],[1,1],[1,0],[0,1],[0,0]]);
+  for (const direction of [1,-1]) {
+    for (let start=0;start<64;start++) {
+      const error=actual.reduce((sum,p,i)=>sum+distance(p,template[(64+start+direction*i)%64]),0);
+      if (error/64 < 0.13) return true;
+    }
+  }
+  return false;
+}
+const pad=document.querySelector('canvas'), ctx=pad.getContext('2d');
+const video=document.querySelector('video'), button=document.querySelector('button'), message=document.querySelector('output');
+let stroke=[], source=null, stream=null, tracker=null, frame=0, previousTime=-1;
+function paint(cursor) {
+  ctx.clearRect(0,0,pad.width,pad.height);
+  ctx.strokeStyle='#82f4ce'; ctx.lineWidth=5; ctx.lineJoin='round';
+  ctx.beginPath(); stroke.forEach(([x,y],i)=>i ? ctx.lineTo(x,y) : ctx.moveTo(x,y)); ctx.stroke();
+  if(cursor){ctx.fillStyle='#ffd980';ctx.beginPath();ctx.arc(...cursor,7,0,2*Math.PI);ctx.fill()}
+}
+function draw(point,kind){
+  if(source && source!==kind)return;
+  if(!source){source=kind;stroke=[];message.value='Drawing…'}
+  const last=stroke.at(-1);
+  if(stroke.length<8192 && (!last || Math.hypot(point[0]-last[0],point[1]-last[1])>2))stroke.push(point);
+  paint(point);
+}
+function finish(kind){
+  if(source!==kind)return;
+  message.value=isBowtie(stroke)?'Bowtie recognized!':'Try again. Trace both diagonals and close the shape.';
+  source=null;paint();
+}
+function pointer(e){const r=pad.getBoundingClientRect();return [(e.clientX-r.left)*pad.width/r.width,(e.clientY-r.top)*pad.height/r.height]}
+pad.onpointerdown=e=>{if(e.isPrimary && !source){pad.setPointerCapture(e.pointerId);draw(pointer(e),'pointer')}};
+pad.onpointermove=e=>{if(e.isPrimary && source==='pointer')draw(pointer(e),'pointer')};
+pad.onpointerup=e=>{if(e.isPrimary)finish('pointer')};
+pad.onpointercancel=()=>{if(source==='pointer'){source=null;stroke=[];paint();message.value='Drawing canceled.'}};
+function stop(){
+  cancelAnimationFrame(frame);stream?.getTracks().forEach(t=>t.stop());stream=null;
+  video.srcObject=null;tracker?.close();tracker=null;previousTime=-1;
+  if(source==='camera'){source=null;stroke=[]}paint();button.textContent='Enable camera';
+}
+function track(){
+  try{
+    if(video.readyState>=2 && video.currentTime!==previousTime){
+      previousTime=video.currentTime;
+      const hand=tracker.detectForVideo(video,performance.now()).landmarks[0];
+      if(hand && source!=='pointer'){
+        const location=i=>[(1-hand[i].x)*pad.width,hand[i].y*pad.height];
+        const dist=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
+        const tip=location(8), ratio=dist(tip,location(4))/Math.max(1,dist(location(0),location(9)));
+        if(ratio<(source==='camera'?0.42:0.27))draw(tip,'camera');
+        else{finish('camera');paint(tip)}
+      }else if(!hand && source==='camera'){source=null;stroke=[];paint();message.value='Hand lost. Pinch to try again.'}
+    }
+    frame=requestAnimationFrame(track);
+  }catch(error){stop();message.value='Tracking stopped. '+error.message}
+}
+button.onclick=async()=>{
+  if(stream){stop();message.value='Camera off. Drag to draw.';return}
+  button.disabled=true;message.value='Starting camera and loading hand tracker…';
+  try{
+    stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user'},audio:false});
+    video.srcObject=stream;await video.play();
+    const base='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
+    const {FilesetResolver,HandLandmarker}=await import(base+'/vision_bundle.mjs');
+    tracker=await HandLandmarker.createFromOptions(await FilesetResolver.forVisionTasks(base+'/wasm'),{
+      baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task'},
+      runningMode:'VIDEO',numHands:1});
+    button.textContent='Stop camera';message.value='Pinch to draw.';track();
+  }catch(error){stop();message.value='Camera unavailable. Drag to draw. '+error.message}
+  finally{button.disabled=false}
+};
+window.addEventListener('pagehide',stop);
+</script></html>
