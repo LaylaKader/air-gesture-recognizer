@@ -3,7 +3,7 @@
 <title>AirTrace | Gesture Arcade</title><meta name="description" content="Trace three shapes with your fingertips in a browser-based gesture game by Layla Kader Suma.">
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f7f4ed;color:#162d32;font:1rem/1.55 'DM Sans',system-ui,sans-serif}main,header,footer{max-width:990px;margin:auto;padding:1rem clamp(1rem,4vw,3rem)}header,footer,.actions,.row{display:flex;align-items:center;justify-content:space-between;gap:.75rem;flex-wrap:wrap}header{border-bottom:1px solid #b7c4ba}a{color:#18534d}h1{font:700 clamp(3.8rem,11vw,7rem)/.95 Georgia,serif;letter-spacing:-.07em;margin:1.2rem 0 .5rem}h2,p{margin:.4rem 0 1rem}article{background:#fffdf7;border:1px solid #c2ccc3;padding:clamp(.8rem,2vw,1.4rem);border-radius:18px}.row{justify-content:flex-start}.row svg{background:#efedff;border-radius:14px;width:62px;height:62px}.row h2{margin:0}.count{margin-left:auto;font-weight:700}section{margin:.8rem 0;position:relative;background-color:#152d32;background-image:radial-gradient(#426166 1px,transparent 1.5px);background-size:20px 20px;border-radius:12px;aspect-ratio:4/3;max-height:58vh;overflow:hidden}video,canvas{position:absolute;width:100%;height:100%}video{transform:scaleX(-1);object-fit:fill}canvas{touch-action:none}button{min-height:44px;border:1px solid #225650;background:#21554e;color:white;border-radius:24px;font:600 1rem system-ui;padding:.55rem 1.2rem;cursor:pointer}button+button{background:transparent;color:#21554e}button:disabled{opacity:.65}output{display:block;min-height:2em;color:#234e48;font-weight:600}details{margin-top:1rem}summary{cursor:pointer;font-weight:bold}footer{font-size:.88rem}section{max-height:none;width:min(100%,72vh);margin-inline:auto}
-</style></head><body><header><b>Gesture Arcade</b><a href="https://github.com/LaylaKader/air-gesture-recognizer">Source code ↗</a></header><main><h1>AirTrace</h1><p>Three shapes, one stroke each. Drag on the pad or turn on your camera to draw in the air.</p><article><div class="row"><svg viewBox="0 0 100 92" aria-label="Target shape with marked starting corner" role="img"><polyline id="guide" fill="none" stroke="#51467c" stroke-width="5" stroke-linejoin="round"/><circle id="startDot" r="6" fill="#9a442d"/></svg><div>Trace this shape<h2 id="target"></h2></div><span class="count">Cleared <span id="progress"></span></span></div><section><video muted playsinline></video><canvas width="640" height="480" aria-label="Gesture drawing pad"></canvas></section><output aria-live="polite">Drag to trace. Lift to check your shape.</output><div class="actions"><button id="camera">Enable camera</button><button id="reset">Restart</button></div></article><details><summary>How to play</summary><p>For the bowtie, start at the upper left, cross to the lower right, go straight up, cross to the lower left, and close the shape. For each new shape, follow its outline in either direction.</p><p>In camera mode, keep one hand visible. Pinch your thumb and index finger together to draw, then open them to submit. Frames are processed on your device.</p></details></main><footer>Created by Layla Kader Suma</footer><script>
+</style></head><body><header><b>Gesture Arcade</b><a href="https://github.com/LaylaKader/air-gesture-recognizer">Source code ↗</a></header><main><h1>AirTrace</h1><p>Three shapes, one stroke each. Drag on the pad or turn on your camera to draw in the air.</p><article><div class="row"><svg viewBox="0 0 100 92" aria-label="Target shape with marked starting corner" role="img"><polyline id="guide" fill="none" stroke="#51467c" stroke-width="5" stroke-linejoin="round"/><circle id="startDot" r="6" fill="#9a442d"/></svg><div>Trace this shape<h2 id="target"></h2></div><span class="count">Cleared <span id="progress"></span></span></div><section><video muted playsinline></video><canvas width="640" height="480" aria-label="Gesture drawing pad"></canvas></section><output aria-live="polite">Drag to trace. Lift to check your shape.</output><div class="actions"><button id="camera">Enable camera</button><button id="aim" hidden>Point to draw</button><button id="reset">Restart</button></div></article><details><summary>How to play</summary><p>For the bowtie, start at the upper left, cross to the lower right, go straight up, cross to the lower left, and close the shape. For each new shape, follow its outline in either direction.</p><p>In camera mode, keep one hand visible. Pinch your thumb and index finger together to draw, then open them to submit. For easier tracking, tap Point to draw, trace with an open hand, and tap Finish stroke. Keep the palm in view. Frames are processed on your device.</p></details></main><footer>Created by Layla Kader Suma</footer><script>
 
 const levels=[
   {name:'Bowtie', vertices:[[0,0],[1,1],[1,0],[0,1],[0,0]]},
@@ -12,7 +12,7 @@ const levels=[
 ];
 let round=0;
 function matches(points,vertices) {
-  if (points.length < 5) return false;
+  if (points.length < 4) return false;
   const xs = points.map(p => p[0]), ys = points.map(p => p[1]);
   const left = Math.min(...xs), top = Math.min(...ys);
   const w = Math.max(...xs) - left, h = Math.max(...ys) - top;
@@ -56,10 +56,88 @@ showRound();
 const pad=document.querySelector('canvas'), ctx=pad.getContext('2d');
 const video=document.querySelector('video'), button=document.querySelector('#camera'), message=document.querySelector('output');
 let stroke=[], source=null, stream=null, tracker=null, frame=0, previousTime=-1;
+let filtered=null, lastSample=0, lostAt=null, changedAt=null, armed=false;
+const aim=document.querySelector('#aim');
+function resetTracking(){
+  filtered=null;lastSample=0;lostAt=null;changedAt=null;armed=false;
+}
+function stabilize(point,now){
+  if(!filtered){filtered=point;lastSample=now;return point}
+  const delta=Math.hypot(point[0]-filtered[0],point[1]-filtered[1]);
+  const dt=Math.min(80,Math.max(1,now-lastSample));
+  lastSample=now;
+  if(delta>2){
+    const gain=1-Math.exp(-dt/(delta>18?24:65));
+    filtered=filtered.map((v,i)=>v+(point[i]-v)*gain);
+  }
+  return filtered;
+}
+// Split a segment only when the trail departs visibly from its straight chord.
+function straighten(points,tolerance=6){
+  if(points.length<3)return points;
+  const stack=[[0,points.length-1]], keep=new Set([0,points.length-1]);
+  while(stack.length){
+    const [a,b]=stack.pop(),[x,y]=points[a];
+    const dx=points[b][0]-x,dy=points[b][1]-y,length=dx*dx+dy*dy;
+    let worst=tolerance,index=-1;
+    for(let i=a+1;i<b;i++){
+      const px=points[i][0]-x,py=points[i][1]-y;
+      const t=length?Math.max(0,Math.min(1,(px*dx+py*dy)/length)):0;
+      const error=Math.hypot(px-t*dx,py-t*dy);
+      if(error>worst){worst=error;index=i}
+    }
+    if(index>=0){keep.add(index);stack.push([a,index],[index,b])}
+  }
+  return [...keep].sort((a,b)=>a-b).map(i=>points[i]);
+}
+function observe(hand,now){
+  if(source==='pointer'||round===3)return;
+  if(!hand){
+    changedAt=null;
+    if(lostAt===null)lostAt=now;
+    if(source==='camera'){
+      if(now-lostAt>1400){
+        source=null;stroke=[];resetTracking();aim.textContent='Point to draw';paint();
+        message.value='Tracking paused too long. Start a fresh stroke.';
+      }else message.value='Hold your position. Looking for your hand…';
+    }else{filtered=null;paint()}
+    return;
+  }
+  const location=i=>[(1-hand[i].x)*pad.width,hand[i].y*pad.height];
+  const tip=location(8);
+  if(lostAt!==null && source==='camera'){
+    if(now-lostAt>1400 || (filtered && Math.hypot(tip[0]-filtered[0],tip[1]-filtered[1])>90)){
+      source=null;stroke=[];resetTracking();aim.textContent='Point to draw';
+      message.value='Start again near the last point.';
+    }else message.value='Hand found. Continue tracing.';
+  }
+  lostAt=null;
+  const point=stabilize(tip,now);
+  if(armed){draw(point,'camera');return}
+  const dist=(a,b)=>Math.hypot((hand[a].x-hand[b].x)*video.videoWidth,(hand[a].y-hand[b].y)*video.videoHeight);
+  const ratio=dist(8,4)/Math.max(1,dist(0,9));
+  const drawing=source==='camera';
+  if(drawing ? ratio>0.54 : ratio<0.34){
+    if(changedAt===null)changedAt=now;
+    if(now-changedAt>=(drawing?160:85)){
+      if(drawing)finish('camera');else draw(point,'camera');
+      changedAt=null;
+    }
+  }else{
+    changedAt=null;
+    if(drawing)draw(point,'camera');
+  }
+  paint(point);
+}
+aim.onclick=()=>{
+  if(armed){finish('camera');resetTracking();aim.textContent='Point to draw'}
+  else if(!source && round<3){armed=true;aim.textContent='Finish stroke';message.value='Point with your index finger. Tap Finish stroke when done.'}
+};
+
 function paint(cursor) {
   ctx.clearRect(0,0,pad.width,pad.height);
   ctx.strokeStyle='#82f4ce'; ctx.lineWidth=5; ctx.lineJoin='round';
-  ctx.beginPath(); stroke.forEach(([x,y],i)=>i ? ctx.lineTo(x,y) : ctx.moveTo(x,y)); ctx.stroke();
+  ctx.beginPath(); straighten(stroke).forEach(([x,y],i)=>i ? ctx.lineTo(x,y) : ctx.moveTo(x,y)); ctx.stroke();
   if(cursor){ctx.fillStyle='#ffd980';ctx.beginPath();ctx.arc(...cursor,7,0,2*Math.PI);ctx.fill()}
 }
 function draw(point,kind){
@@ -72,7 +150,7 @@ function draw(point,kind){
 function finish(kind){
   if(source!==kind)return;
   const level=levels[round];
-  if(matches(stroke,level.vertices)){
+  if(matches(straighten(stroke),level.vertices)){
     round++;
     showRound();
     message.value=round===3?'All three shapes recognized! Tap Play again for another set.':level.name+' recognized! Next up: '+levels[round].name+'.';
@@ -81,12 +159,12 @@ function finish(kind){
   source=null;paint();
 }
 function pointer(e){const r=pad.getBoundingClientRect();return [(e.clientX-r.left)*pad.width/r.width,(e.clientY-r.top)*pad.height/r.height]}
-pad.onpointerdown=e=>{if(e.isPrimary && !source){pad.setPointerCapture(e.pointerId);draw(pointer(e),'pointer')}};
+pad.onpointerdown=e=>{if(e.isPrimary && !source && !armed){pad.setPointerCapture(e.pointerId);draw(pointer(e),'pointer')}};
 pad.onpointermove=e=>{if(e.isPrimary && source==='pointer')draw(pointer(e),'pointer')};
 pad.onpointerup=e=>{if(e.isPrimary && source==='pointer'){draw(pointer(e),'pointer');finish('pointer')}};
 pad.onpointercancel=()=>{if(source==='pointer'){source=null;stroke=[];paint();message.value='Drawing canceled.'}};
 function stop(){
-  cancelAnimationFrame(frame);stream?.getTracks().forEach(t=>t.stop());stream=null;
+  resetTracking();aim.hidden=true;aim.textContent='Point to draw';cancelAnimationFrame(frame);stream?.getTracks().forEach(t=>t.stop());stream=null;
   video.srcObject=null;tracker?.close();tracker=null;previousTime=-1;
   if(source==='camera'){source=null;stroke=[]}paint();button.textContent='Enable camera';
 }
@@ -95,13 +173,7 @@ function track(){
     if(video.readyState>=2 && video.currentTime!==previousTime){
       previousTime=video.currentTime;
       const hand=tracker.detectForVideo(video,performance.now()).landmarks[0];
-      if(hand && source!=='pointer'){
-        const location=i=>[(1-hand[i].x)*pad.width,hand[i].y*pad.height];
-        const dist=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
-        const tip=location(8), ratio=dist(tip,location(4))/Math.max(1,dist(location(0),location(9)));
-        if(ratio<(source==='camera'?0.42:0.27))draw(tip,'camera');
-        else{finish('camera');paint(tip)}
-      }else if(!hand && source==='camera'){source=null;stroke=[];paint();message.value='Hand lost. Pinch to try again.'}
+      observe(hand,performance.now());
     }
     frame=requestAnimationFrame(track);
   }catch(error){stop();message.value='Tracking stopped. '+error.message}
@@ -116,13 +188,13 @@ button.onclick=async()=>{
     const {FilesetResolver,HandLandmarker}=await import(base+'/vision_bundle.mjs');
     tracker=await HandLandmarker.createFromOptions(await FilesetResolver.forVisionTasks(base+'/wasm'),{
       baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task'},
-      runningMode:'VIDEO',numHands:1});
-    button.textContent='Stop camera';message.value='Pinch to draw.';track();
+      runningMode:'VIDEO',numHands:1,minHandPresenceConfidence:0.45,minTrackingConfidence:0.45});
+    aim.hidden=false;button.textContent='Stop camera';message.value='Tap Point to draw, or pinch to trace.';track();
   }catch(error){stop();message.value='Camera unavailable. Drag to draw. '+error.message}
   finally{button.disabled=false}
 };
 document.querySelector('#reset').onclick=()=>{
-  round=0;source=null;stroke=[];paint();showRound();
+  resetTracking();aim.textContent='Point to draw';round=0;source=null;stroke=[];paint();showRound();
   document.querySelector('#reset').textContent='Restart';
   message.value='Fresh set. Trace the bowtie.';
 };
